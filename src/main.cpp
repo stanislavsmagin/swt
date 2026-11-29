@@ -1,56 +1,55 @@
-#include "Game/World.hpp"
-#include "IO/Commands/CreateMap.hpp"
-#include "IO/Commands/March.hpp"
-#include "IO/Commands/SpawnHunter.hpp"
-#include "IO/Commands/SpawnSwordsman.hpp"
-#include "IO/System/CommandParser.hpp"
+#include "App/LogEventHandler.hpp"
+#include "App/ScenarioSimulation.hpp"
+#include "App/Visualization/Visualizer.hpp"
+#include "Game/Core/Events/IEventHandler.hpp"
 #include "IO/System/EventSystem.hpp"
 
 #include <fstream>
+#include <iostream>
+#include <memory>
+#include <random>
+
+namespace
+{
+	std::unique_ptr<sw::core::IEventHandler> makeEventHandler(const bool visualize, sw::EventSystem& eventSystem)
+	{
+		if (visualize)
+		{
+			return std::make_unique<sw::app::Visualizer>(std::cout);
+		}
+		return std::make_unique<sw::app::LogEventHandler>(eventSystem);
+	}
+}
 
 int main(int argc, char** argv)
 {
 	using namespace sw;
 
-	if (argc != 2)
+	const bool visualize = argc == 3 && std::string(argv[2]) == "--visualize";
+	if (argc != 2 && !visualize)
 	{
-		throw std::runtime_error("Error: No file specified in command line argument");
+		std::cerr << "Usage: swt <commands-file> [--visualize]\n";
+		return 1;
 	}
 
-	std::ifstream file(argv[1]);
-	if (!file)
+	try
 	{
-		throw std::runtime_error("Error: File not found - " + std::string(argv[1]));
+		const std::string commandsFile = argv[1];
+		std::ifstream input(commandsFile);
+		if (!input)
+		{
+			throw std::runtime_error("Error: Commands file not found: " + commandsFile);
+		}
+
+		EventSystem eventSystem;
+		const auto eventHandler = makeEventHandler(visualize, eventSystem);
+		app::ScenarioSimulation simulation(*eventHandler, std::random_device{}());
+		simulation.play(input);
 	}
-
-	EventSystem events;
-	game::World world(events);
-
-	io::CommandParser parser;
-	parser.add<io::CreateMap>([&world](auto command) { world.createMap(command.width, command.height); });
-	parser.add<io::SpawnSwordsman>(
-			[&world](auto command)
-			{
-				world.spawnUnit(
-						command.unitId,
-						{command.x, command.y},
-						command.hp,
-						command.strength,
-						command.chance,
-						command.rending);
-			});
-	parser.add<io::SpawnHunter>(
-			[](auto command)
-			{
-				//TODO
-			});
-	parser.add<io::March>([&world](auto command) { world.march(command.unitId, {command.targetX, command.targetY}); });
-
-	parser.parse(file);
-
-	while (!world.isGameOver())
+	catch (const std::exception& error)
 	{
-		world.step();
+		std::cerr << "Error: " << error.what() << '\n';
+		return 1;
 	}
 
 	return 0;
